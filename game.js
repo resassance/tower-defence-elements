@@ -5,7 +5,10 @@ const COLS = 11;
 const ROWS = 6;
 const PLAY_W = COLS * TILE;
 const PLAY_H = ROWS * TILE;
-const UI_H = 156;
+
+const IS_MOBILE = typeof window !== 'undefined' && (window.innerWidth < 820 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || ''));
+
+const UI_H = IS_MOBILE ? 196 : 156;
 const WIDTH = PLAY_W;
 const HEIGHT = PLAY_H + UI_H;
 
@@ -57,8 +60,6 @@ const ELEMENT_ICON = { hydro: '💧', cryo: '❄️', pyro: '🔥', electro: '�
 
 let LANG = 'ru';
 
-/** Decide UI language: prefer the platform's reported locale (Yandex/Telegram/CrazyGames),
- *  fall back to the browser's language, and default to Russian. */
 function detectLang() {
   try {
     if (typeof Bridge !== 'undefined' && Bridge.getEnvLanguage) {
@@ -72,8 +73,6 @@ function detectLang() {
   } catch (e) { return 'ru'; }
 }
 
-/** Look up a localized field on a data object, e.g. L(tower.type, 'name'). Falls back to
- *  the Russian field if no '<field>_en' translation exists yet. */
 function L(obj, field) {
   if (!obj) return '';
   if (LANG === 'en' && obj[field + '_en']) return obj[field + '_en'];
@@ -95,8 +94,8 @@ const STRINGS = {
   gold_prefix: { ru: '💰 ', en: '💰 ' },
   lives_prefix: { ru: '❤ ', en: '❤ ' },
   wave_prefix: { ru: '🌊 ', en: '🌊 ' },
-  level_prefix: { ru: '🗺 Ур.', en: '🗺 Lv.' },
-  towers_prefix: { ru: '🏗 Тян: ', en: '🏗 Tyan: ' },
+  level_prefix: { ru: 'Ур.', en: 'Lv.' },
+  towers_prefix: { ru: 'Тян: ', en: 'Tyan: ' },
   cooldown_suffix_s: { ru: 'с', en: 's' },
   tower_limit_reached: { ru: 'Лимит тян: {n}', en: 'Tower limit: {n}' },
   cooldown_left: { ru: 'КД: {n}с', en: 'CD: {n}s' },
@@ -136,7 +135,6 @@ const STRINGS = {
   switch_language: { ru: 'Сменить язык', en: 'Switch language' },
 };
 
-/** Translate a UI string by key, with optional {var} substitution, e.g. T('wave_button', {n: 3}). */
 function T(key, vars) {
   const entry = STRINGS[key];
   let s = entry ? (entry[LANG] || entry.ru) : key;
@@ -207,27 +205,26 @@ const TOWER_MILESTONES = {
   ],
 };
 
-const IS_MOBILE = typeof window !== 'undefined' && (window.innerWidth < 820 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || ''));
-
 const UI_LAYOUT = (() => {
   const marginX = IS_MOBILE ? 8 : 16;
   const gap = IS_MOBILE ? 8 : 10;
   const slots = 6;
-  
+
   const useCompactLayout = IS_MOBILE;
-  
+
   let cardW, cardH, cardStartX, cardY, sellBtnX, waveBtnX, waveBtnW, waveBtnH, waveBtnY;
-  
+
   if (useCompactLayout) {
-    cardW = Math.round((PLAY_W - marginX * 2 - gap * 7) / 6);
-    cardH = 140;
+    cardW = Math.round((PLAY_W - marginX * 2 - gap * (slots - 1)) / slots);
+    cardH = 118;
     cardStartX = marginX;
-    cardY = PLAY_H + 10;
+    cardY = PLAY_H + 8;
     sellBtnX = cardStartX + 5 * (cardW + gap);
-    waveBtnW = PLAY_W - sellBtnX - cardW - marginX;
-    waveBtnX = sellBtnX + cardW + gap;
-    waveBtnH = cardH;
-    waveBtnY = cardY + cardH / 2;
+
+    waveBtnX = marginX;
+    waveBtnW = PLAY_W - marginX * 2;
+    waveBtnH = 54;
+    waveBtnY = cardY + cardH + gap + waveBtnH / 2;
   } else {
     waveBtnW = 160;
     cardW = Math.round((PLAY_W - marginX * 2 - waveBtnW - gap * slots) / slots);
@@ -239,7 +236,7 @@ const UI_LAYOUT = (() => {
     waveBtnH = 76;
     waveBtnY = PLAY_H + UI_H / 2 + 10;
   }
-  
+
   return {
     cardW, cardH, cardGap: gap, cardStartX, cardY,
     sellBtnX, sellBtnW: cardW, sellBtnH: cardH, sellBtnY: cardY,
@@ -463,6 +460,26 @@ class TDScene extends Phaser.Scene {
     const base = parseFloat(merged.fontSize);
     if (!Number.isNaN(base)) merged.fontSize = Math.round(base * UI_SCALE) + 'px';
     return this.add.text(x, y, str, merged);
+  }
+
+  fitText(textObj, maxWidth, minSize = 10) {
+    if (!textObj || !maxWidth || maxWidth <= 0) return textObj;
+    if (textObj.getData('baseFontSize') == null) {
+      textObj.setData('baseFontSize', parseInt(textObj.style.fontSize, 10) || 16);
+    }
+    const base = textObj.getData('baseFontSize');
+    textObj.setWordWrapWidth(null);
+    textObj.setFontSize(base);
+    const minAllowed = Math.max(8, minSize);
+    let size = base;
+    while (textObj.width > maxWidth && size > minAllowed) {
+      size -= 1;
+      textObj.setFontSize(size);
+    }
+    if (textObj.width > maxWidth) {
+      textObj.setWordWrapWidth(maxWidth);
+    }
+    return textObj;
   }
 
   addIcon(x, y, category, name, emojiFallback, size) {
@@ -719,11 +736,13 @@ class TDScene extends Phaser.Scene {
     bg.fillStyle(0x000000, 0.05).fillRect(0, HUD_H, PLAY_W, 3);
 
     this.hudTexts = {};
+    this.chipMaxWidths = {};
     chips.forEach(chip => {
       const g = this.add.graphics().setDepth(HUD_DEPTH);
       this.panelShadow(g, chip.x, chipY, chip.w, chipH, 12);
       g.fillStyle(0xf6f0fb, 1).fillRoundedRect(chip.x, chipY, chip.w, chipH, 12);
       g.lineStyle(1.5, PALETTE.panelStroke, 1).strokeRoundedRect(chip.x, chipY, chip.w, chipH, 12);
+      this.chipMaxWidths[chip.key] = chip.w - 10;
       this.hudTexts[chip.key] = this.txt(chip.x + chip.w / 2, chipY + chipH / 2, '', { fontFamily: 'Arial', fontSize: '17px', color: PALETTE.textDark, align: 'center', wordWrap: { width: chip.w - 8 } }).setOrigin(0.5, 0.5).setDepth(HUD_DEPTH + 1);
       const zone = this.add.zone(chip.x, chipY, chip.w, chipH).setOrigin(0, 0).setInteractive({ useHandCursor: true }).setDepth(HUD_DEPTH + 2);
       zone.on('pointerover', () => this.showTooltip(chip.x + chip.w / 2, chipY + chipH + 8, this.tooltipContent[chip.key]));
@@ -731,6 +750,7 @@ class TDScene extends Phaser.Scene {
     });
 
     this.themeChipX = cursorX; this.themeChipY = chipY; this.themeChipW = Math.max(160, towersX - gapC - cursorX); this.themeChipH = chipH;
+    this.themeChipTextMaxWidth = this.themeChipW - 16 - 10;
     this.themeChipGfx = this.add.graphics().setDepth(HUD_DEPTH);
     this.themeBuffText = this.txt(this.themeChipX + 16, chipY + chipH / 2, '', { fontFamily: 'Arial', fontSize: '15px', color: PALETTE.textAccent }).setOrigin(0, 0.5).setDepth(HUD_DEPTH + 1);
     this.themeChipZone = this.add.zone(this.themeChipX, chipY, this.themeChipW, chipH).setOrigin(0, 0).setDepth(HUD_DEPTH + 2);
@@ -746,6 +766,7 @@ class TDScene extends Phaser.Scene {
     this.langBtnGfx.fillStyle(0xf6f0fb, 1).fillRoundedRect(langX, chipY, langW, chipH, 12);
     this.langBtnGfx.lineStyle(1.5, PALETTE.panelStroke, 1).strokeRoundedRect(langX, chipY, langW, chipH, 12);
     this.langBtnText = this.txt(langX + langW / 2, chipY + chipH / 2, LANG.toUpperCase(), { fontFamily: 'Arial', fontSize: '14px', color: PALETTE.textDark }).setOrigin(0.5).setDepth(HUD_DEPTH + 1);
+    this.fitText(this.langBtnText, langW - 8);
     const langZone = this.add.zone(langX, chipY, langW, chipH).setOrigin(0, 0).setInteractive({ useHandCursor: true }).setDepth(HUD_DEPTH + 2);
     langZone.on('pointerover', () => { this.showTooltip(langX + langW / 2, chipY + chipH + 8, T('switch_language')); this.langBtnGfx.lineStyle(2, PALETTE.accentA, 0.9).strokeRoundedRect(langX, chipY, langW, chipH, 12); });
     langZone.on('pointerout', () => { this.hideTooltip(); this.langBtnGfx.clear(); this.panelShadow(this.langBtnGfx, langX, chipY, langW, chipH, 12); this.langBtnGfx.fillStyle(0xf6f0fb, 1).fillRoundedRect(langX, chipY, langW, chipH, 12); this.langBtnGfx.lineStyle(1.5, PALETTE.panelStroke, 1).strokeRoundedRect(langX, chipY, langW, chipH, 12); });
@@ -770,7 +791,7 @@ class TDScene extends Phaser.Scene {
   hideTooltip() { this.tooltipGfx.setVisible(false); this.tooltipText.setVisible(false); }
 
   effectiveCost(key) { return Math.max(10, Math.round(TOWER_TYPES[key].cost * this.mult.cost)); }
-  refreshCostLabels() { Object.keys(this.costTexts).forEach(key => this.costTexts[key].setText(T('gold_prefix') + this.effectiveCost(key))); }
+  refreshCostLabels() { Object.keys(this.costTexts).forEach(key => { this.costTexts[key].setText(T('gold_prefix') + this.effectiveCost(key)); this.fitText(this.costTexts[key], this.cardTextMaxWidth); }); }
 
   effectiveRange(type, level) {
     const lvlMult = 1 + (level - 1) * 0.02;
@@ -831,8 +852,11 @@ class TDScene extends Phaser.Scene {
 
       this.add.image(bx + bw / 2, by + bh * 0.30, 'characters_' + key).setDisplaySize(48, 48);
       if (t.element) this.addIcon(bx + bw - 18, by + 14, 'elements', t.element, ELEMENT_ICON[t.element], 18);
-      this.txt(bx + bw / 2, by + bh * 0.55, L(t, 'name'), { fontFamily: 'Arial', fontSize: '13px', color: PALETTE.textDark }).setOrigin(0.5, 0);
-      this.costTexts[key] = this.txt(bx + bw / 2, by + bh * 0.78, T('gold_prefix') + this.effectiveCost(key), { fontFamily: 'Arial', fontSize: '13px', color: PALETTE.textAccent }).setOrigin(0.5, 0);
+      this.cardTextMaxWidth = bw - 10;
+      const nameTxt = this.txt(bx + bw / 2, by + bh * 0.55, L(t, 'name'), { fontFamily: 'Arial', fontSize: '13px', color: PALETTE.textDark, padding: { top: 0, bottom: 0, left: 4, right: 4 } }).setOrigin(0.5, 0);
+      this.fitText(nameTxt, this.cardTextMaxWidth);
+      this.costTexts[key] = this.txt(bx + bw / 2, by + bh * 0.78, T('gold_prefix') + this.effectiveCost(key), { fontFamily: 'Arial', fontSize: '13px', color: PALETTE.textAccent, padding: { top: 0, bottom: 0, left: 4, right: 4 } }).setOrigin(0.5, 0);
+      this.fitText(this.costTexts[key], this.cardTextMaxWidth);
 
       const cdGfx = this.add.graphics().setDepth(60).setVisible(false);
       const cdText = this.txt(bx + bw / 2, by + bh / 2, '', { fontFamily: 'Arial', fontSize: '20px', color: '#ffffff' }).setOrigin(0.5).setDepth(61).setVisible(false);
@@ -856,12 +880,14 @@ class TDScene extends Phaser.Scene {
     const sellZone = this.add.zone(UI_LAYOUT.sellBtnX, UI_LAYOUT.sellBtnY, UI_LAYOUT.sellBtnW, UI_LAYOUT.sellBtnH).setOrigin(0, 0).setInteractive({ useHandCursor: true });
     const sy = UI_LAYOUT.sellBtnY, sh = UI_LAYOUT.sellBtnH;
     this.addIcon(UI_LAYOUT.sellBtnX + UI_LAYOUT.sellBtnW / 2, sy + sh * 0.30, 'ui', 'sell', '🗑', 30);
-    this.txt(UI_LAYOUT.sellBtnX + UI_LAYOUT.sellBtnW / 2, sy + sh * 0.55, T('sell_button'), 
-      { fontFamily: 'Arial', fontSize: '13px', color: PALETTE.textDark, align: 'center' }
+    const sellLabelTxt = this.txt(UI_LAYOUT.sellBtnX + UI_LAYOUT.sellBtnW / 2, sy + sh * 0.55, T('sell_button'), 
+      { fontFamily: 'Arial', fontSize: '13px', color: PALETTE.textDark, align: 'center', padding: { top: 0, bottom: 0, left: 4, right: 4 } }
     ).setOrigin(0.5, 0);
-    this.txt(UI_LAYOUT.sellBtnX + UI_LAYOUT.sellBtnW / 2, sy + sh * 0.78, '60%', 
-      { fontFamily: 'Arial', fontSize: '13px', color: PALETTE.textAccent, align: 'center' }
+    const sellPctTxt = this.txt(UI_LAYOUT.sellBtnX + UI_LAYOUT.sellBtnW / 2, sy + sh * 0.78, '60%', 
+      { fontFamily: 'Arial', fontSize: '13px', color: PALETTE.textAccent, align: 'center', padding: { top: 0, bottom: 0, left: 4, right: 4 } }
     ).setOrigin(0.5, 0);
+    this.fitText(sellLabelTxt, UI_LAYOUT.sellBtnW - 10);
+    this.fitText(sellPctTxt, UI_LAYOUT.sellBtnW - 10);
     sellZone.on('pointerdown', () => {
       if (this.awaitingPerkChoice) return;
       this.sellMode = !this.sellMode;
@@ -878,12 +904,13 @@ class TDScene extends Phaser.Scene {
     this.waveGfx.fillStyle(0xffffff, 0.45).fillRoundedRect(wbx + 3, wby + 3, UI_LAYOUT.waveBtnW - 6, 12, 10);
     const waveZone = this.add.zone(wbx, wby, UI_LAYOUT.waveBtnW, UI_LAYOUT.waveBtnH).setOrigin(0, 0).setInteractive({ useHandCursor: true });
     const wy = UI_LAYOUT.waveBtnY, wh = UI_LAYOUT.waveBtnH;
-    const offset = 0.005;
-    this.waveButtonText = this.txt(UI_LAYOUT.waveBtnX + UI_LAYOUT.waveBtnW / 2, wy - wh * offset, '', 
-      { fontFamily: 'Arial', fontSize: '15px', color: PALETTE.textDark, align: 'center' }
+    const lineGap = 2;
+    this.waveBtnTextMaxWidth = UI_LAYOUT.waveBtnW - 16;
+    this.waveButtonText = this.txt(UI_LAYOUT.waveBtnX + UI_LAYOUT.waveBtnW / 2, wy - lineGap / 2, '', 
+      { fontFamily: 'Arial', fontSize: '15px', color: PALETTE.textDark, align: 'center', padding: { top: 0, bottom: 0, left: 4, right: 4 } }
     ).setOrigin(0.5, 1);
-    this.waveCountdownText = this.txt(UI_LAYOUT.waveBtnX + UI_LAYOUT.waveBtnW / 2, wy + wh * offset, '', 
-      { fontFamily: 'Arial', fontSize: '13px', color: PALETTE.textMuted, align: 'center' }
+    this.waveCountdownText = this.txt(UI_LAYOUT.waveBtnX + UI_LAYOUT.waveBtnW / 2, wy + lineGap / 2, '', 
+      { fontFamily: 'Arial', fontSize: '13px', color: PALETTE.textMuted, align: 'center', padding: { top: 0, bottom: 0, left: 4, right: 4 } }
     ).setOrigin(0.5, 0);
     waveZone.on('pointerdown', () => { if (!this.waveInProgress && !this.awaitingPerkChoice) this.startWave(); });
 
@@ -904,8 +931,10 @@ class TDScene extends Phaser.Scene {
     this.hudTexts.wave.setText(T('wave_prefix') + this.wave);
     this.hudTexts.level.setText(T('level_prefix') + this.level);
     this.hudTexts.towers.setText(T('towers_prefix') + this.towers.length + '/' + MAX_TOWERS);
+    ['gold', 'lives', 'wave', 'level', 'towers'].forEach(key => this.fitText(this.hudTexts[key], this.chipMaxWidths[key]));
     if (this.currentTheme) {
       this.themeBuffText.setText(this.currentTheme.icon + ' ' + L(this.currentTheme, 'reactionName') + ' ×' + this.currentTheme.buffMult);
+      this.fitText(this.themeBuffText, this.themeChipTextMaxWidth);
       this.themeChipGfx.clear();
       this.panelShadow(this.themeChipGfx, this.themeChipX, this.themeChipY, this.themeChipW, this.themeChipH, 12);
       this.themeChipGfx.fillStyle(0xfff3e0, 1).fillRoundedRect(this.themeChipX, this.themeChipY, this.themeChipW, this.themeChipH, 12);
@@ -1212,12 +1241,10 @@ class TDScene extends Phaser.Scene {
         });
       };
 
-      const continueFlow = () => {
-        if (this.currentTheme) this.showThemeWarning(this.currentTheme, goToPerks);
-        else goToPerks();
-      };
+      const afterThemeWarning = () => { this.showLevelAd(goToPerks); };
 
-      this.showLevelAd(continueFlow);
+      if (this.currentTheme) this.showThemeWarning(this.currentTheme, afterThemeWarning);
+      else this.showLevelAd(goToPerks);
       return;
     }
     this.levelTransitionDone = false;
@@ -1626,6 +1653,8 @@ class TDScene extends Phaser.Scene {
       this.waveButtonText.setText(T('wave_button', { n: this.wave }));
       this.waveCountdownText.setText(T('wave_in_progress'));
     }
+    this.fitText(this.waveButtonText, this.waveBtnTextMaxWidth);
+    this.fitText(this.waveCountdownText, this.waveBtnTextMaxWidth);
 
     if (this.awaitingPerkChoice) return;
 
@@ -1737,12 +1766,22 @@ const config = {
   backgroundColor: '#f5f1fa',
   render: { antialias: false, pixelArt: false, roundPixels: false },
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH, width: WIDTH, height: HEIGHT },
+  disableContextMenu: true,
   scene: TDScene,
 };
 
 let activeGame = null;
 let activeScene = null;
 let SAVE_DATA = { bestWave: 0, bestLevel: 0 };
+
+function refreshGameScale() {
+  if (activeGame && activeGame.scale) activeGame.scale.refresh();
+}
+window.addEventListener('resize', refreshGameScale);
+window.addEventListener('orientationchange', () => setTimeout(refreshGameScale, 150));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', refreshGameScale);
+}
 
 function pauseGame() {
   console.log('game.js: pauseGame() вызван. activeScene =', !!activeScene);
@@ -1765,9 +1804,10 @@ if (typeof Bridge !== 'undefined') {
       if (cloud && typeof cloud === 'object') SAVE_DATA = Object.assign({ bestWave: 0, bestLevel: 0 }, cloud);
     } catch (e) { }
 
-    LANG = (SAVE_DATA.lang === 'ru' || SAVE_DATA.lang === 'en') ? SAVE_DATA.lang : detectLang();
+    const envLang = detectLang();
+    LANG = (SAVE_DATA.lang === 'ru' || SAVE_DATA.lang === 'en') ? SAVE_DATA.lang : envLang;
     try { document.title = T('game_title'); } catch (e) { }
-    console.log('game.js: язык интерфейса =', LANG, SAVE_DATA.lang ? '(сохранённый выбор)' : '(определён автоматически)');
+    console.log('game.js: язык окружения (I18N) =', envLang, '| используется =', LANG, SAVE_DATA.lang ? '(сохранённый выбор игрока)' : '(из окружения платформы)');
 
     setTimeout(() => {
       console.log('game.js: страховочный таймер — принудительно завершаю загрузку, если это ещё не сделано');

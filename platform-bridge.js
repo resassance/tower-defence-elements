@@ -85,8 +85,9 @@ const Bridge = (function () {
 
     async function initYandex() {
         try {
-            await loadScript('https://yandex.ru/games/sdk/v2');
-            if (typeof YaGames === 'undefined') throw new Error('YaGames не определён после загрузки скрипта');
+            if (typeof YaGames === 'undefined') {
+                throw new Error('YaGames не определён. Проверьте, что <script src="https://yandex.ru/games/sdk/v2"> подключён первым скриптом в <head> index.html');
+            }
 
             ysdk = await YaGames.init();
             platform = 'yandex';
