@@ -60,6 +60,9 @@ const ELEMENT_ICON = { hydro: '💧', cryo: '❄️', pyro: '🔥', electro: '�
 
 let LANG = 'ru';
 
+/** Strong platform-provided locale, e.g. ysdk.environment.i18n.lang. Returns null when the
+ *  platform doesn't give a definite answer, so callers can tell "the platform explicitly
+ *  says X" apart from "we're just guessing from the browser". */
 function detectLang() {
   try {
     if (typeof Bridge !== 'undefined' && Bridge.getEnvLanguage) {
@@ -67,12 +70,20 @@ function detectLang() {
       if (envLang === 'en' || envLang === 'ru') return envLang;
     }
   } catch (e) { }
+  return null;
+}
+
+/** Last-resort guess from the browser's own language setting, used only when neither the
+ *  platform nor a previously saved player choice tells us anything. */
+function browserLangFallback() {
   try {
     const nav = (navigator.language || navigator.userLanguage || 'ru').toLowerCase();
     return nav.startsWith('en') ? 'en' : 'ru';
   } catch (e) { return 'ru'; }
 }
 
+/** Look up a localized field on a data object, e.g. L(tower.type, 'name'). Falls back to
+ *  the Russian field if no '<field>_en' translation exists yet. */
 function L(obj, field) {
   if (!obj) return '';
   if (LANG === 'en' && obj[field + '_en']) return obj[field + '_en'];
@@ -135,6 +146,7 @@ const STRINGS = {
   switch_language: { ru: 'Сменить язык', en: 'Switch language' },
 };
 
+/** Translate a UI string by key, with optional {var} substitution, e.g. T('wave_button', {n: 3}). */
 function T(key, vars) {
   const entry = STRINGS[key];
   let s = entry ? (entry[LANG] || entry.ru) : key;
@@ -462,6 +474,13 @@ class TDScene extends Phaser.Scene {
     return this.add.text(x, y, str, merged);
   }
 
+  /**
+   * Отказоустойчивая подгонка текста под ширину кнопки/плашки: сначала пробует уместить
+   * текст в одну строку, уменьшая размер шрифта (и восстанавливая его, если текст снова
+   * стал короче — например, счётчик секунд), а если даже минимальным размером текст не
+   * помещается — переносит по словам как последний рубеж защиты. Это гарантирует, что
+   * длинный перевод/большое число никогда не вылезет за пределы контейнера.
+   */
   fitText(textObj, maxWidth, minSize = 10) {
     if (!textObj || !maxWidth || maxWidth <= 0) return textObj;
     if (textObj.getData('baseFontSize') == null) {
@@ -1586,7 +1605,7 @@ class TDScene extends Phaser.Scene {
       SAVE_DATA = Object.assign({}, SAVE_DATA, { lang: LANG });
       this.saveRunState(true);
     }
-    try { document.title = T('game_title'); } catch (e) { }
+    try { document.title = T('game_title'); document.documentElement.lang = LANG; } catch (e) { }
     this.scene.restart();
   }
 
@@ -1805,9 +1824,9 @@ if (typeof Bridge !== 'undefined') {
     } catch (e) { }
 
     const envLang = detectLang();
-    LANG = (SAVE_DATA.lang === 'ru' || SAVE_DATA.lang === 'en') ? SAVE_DATA.lang : envLang;
-    try { document.title = T('game_title'); } catch (e) { }
-    console.log('game.js: язык окружения (I18N) =', envLang, '| используется =', LANG, SAVE_DATA.lang ? '(сохранённый выбор игрока)' : '(из окружения платформы)');
+    LANG = envLang || ((SAVE_DATA.lang === 'ru' || SAVE_DATA.lang === 'en') ? SAVE_DATA.lang : browserLangFallback());
+    try { document.title = T('game_title'); document.documentElement.lang = LANG; } catch (e) { }
+    console.log('game.js: язык окружения (I18N) =', envLang, '| используется =', LANG, envLang ? '(из окружения платформы)' : (SAVE_DATA.lang ? '(сохранённый выбор игрока)' : '(угадан по языку браузера)'));
 
     setTimeout(() => {
       console.log('game.js: страховочный таймер — принудительно завершаю загрузку, если это ещё не сделано');
@@ -1823,7 +1842,8 @@ if (typeof Bridge !== 'undefined') {
     });
   });
 } else {
-  LANG = detectLang();
+  LANG = detectLang() || browserLangFallback();
+  try { document.title = T('game_title'); document.documentElement.lang = LANG; } catch (e) { }
   console.warn('Bridge не найден, запускаю игру напрямую без платформенного SDK.');
   activeGame = new Phaser.Game(config);
   activeGame.events.once('ready', () => { activeScene = activeGame.scene.getScene('TDScene'); });
